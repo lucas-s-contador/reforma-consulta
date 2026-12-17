@@ -1,0 +1,6 @@
+flet>=1.0
+flet-web>=1.0
+beautifulsoup4
+lxml
+pandas
+xlsxwriter
