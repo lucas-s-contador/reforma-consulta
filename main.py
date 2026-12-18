@@ -185,10 +185,12 @@ BASE_ICMS = [
 # --- CONSULTA API EXTERNA (BRASILAPI) ---
 # =============================================================================
 
-def consultar_ncm_brasilapi(ncm_normalizado):
-    """Consulta a descrição oficial do NCM (8 dígitos) na BrasilAPI."""
+def consultar_ncm_brasilapi(ncm_normalizado, somente_cache=False):
+    """Consulta a descrição oficial do NCM (8 dígitos) na BrasilAPI (rede só com somente_cache=False)."""
     if ncm_normalizado in CACHE_NCM_API:
         return CACHE_NCM_API[ncm_normalizado]
+    if somente_cache:
+        return None
 
     url = f"https://brasilapi.com.br/api/ncm/v1/{ncm_normalizado}"
     try:
@@ -392,6 +394,16 @@ def processar_html(path):
     return dados
 
 
+def _expandido(e):
+    """Estado (aberto/fechado) de um ExpansionTile após o clique do usuário."""
+    dado = getattr(e, "data", None)
+    if isinstance(dado, bool):
+        return dado
+    if isinstance(dado, str) and dado.lower() in ("true", "false"):
+        return dado.lower() == "true"
+    return bool(getattr(e.control, "expanded", False))
+
+
 def formatar_pct_br(valor):
     return f"{valor:.2f}%".replace(".", ",")
 
@@ -449,9 +461,9 @@ def main(page: ft.Page):
     page.title = "Lucas Souza • Consulta IBS/CBS & ICMS"
     page.theme_mode = ft.ThemeMode.DARK
     page.bgcolor = COR_FUNDO
-    page.padding = ft.padding.symmetric(horizontal=24, vertical=16)
+    page.padding = ft.Padding.symmetric(horizontal=24, vertical=16)
 
-    search_timer = None
+    busca_versao = [0]
     dados_globais = []
     dados_view = []
 
@@ -469,13 +481,13 @@ def main(page: ft.Page):
     lbl_resumo_ano = ft.Text("", size=11, color=COR_LILAS_SUAVE, italic=True)
 
     style_lilas = ft.ButtonStyle(
-        bgcolor={"": COR_LILAS_ESCURO},
-        color={"": "white"},
+        bgcolor=COR_LILAS_ESCURO,
+        color="white",
         shape=ft.RoundedRectangleBorder(radius=8),
     )
     style_sutil = ft.ButtonStyle(
-        bgcolor={"": COR_CARD},
-        color={"": COR_LILAS_SUAVE},
+        bgcolor=COR_CARD,
+        color=COR_LILAS_SUAVE,
         side=ft.BorderSide(1, COR_BORDA),
         shape=ft.RoundedRectangleBorder(radius=8),
     )
@@ -572,8 +584,8 @@ def main(page: ft.Page):
                 color="#a5d6a7" if eh_zero else ("#e1bee7" if red > 0 else "#ffd54f"),
             ),
             bgcolor="#1b2e22" if eh_zero else ("#2c2142" if red > 0 else "#2b2316"),
-            border=ft.border.all(1, "#66bb6a" if eh_zero else (COR_LILAS if red > 0 else "#ffb74d")),
-            padding=ft.padding.symmetric(horizontal=8, vertical=3),
+            border=ft.Border.all(1, "#66bb6a" if eh_zero else (COR_LILAS if red > 0 else "#ffb74d")),
+            padding=ft.Padding.symmetric(horizontal=8, vertical=3),
             border_radius=6,
         )
 
@@ -605,7 +617,7 @@ def main(page: ft.Page):
                     ft.Container(
                         content=ft.Text(f"CST {cst_cod} · {cls.get('codigo', '')}", size=11, weight="bold", color=COR_LILAS),
                         bgcolor="#2a2440",
-                        padding=ft.padding.symmetric(horizontal=8, vertical=3),
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=3),
                         border_radius=5,
                     ),
                     ft.Text(f"{red}", size=12, weight="bold", color="#e1bee7"),
@@ -633,9 +645,9 @@ def main(page: ft.Page):
             ], spacing=8),
             padding=14,
             bgcolor=COR_ALERTA_BG,
-            border=ft.border.all(1, COR_ALERTA_BORDA),
+            border=ft.Border.all(1, COR_ALERTA_BORDA),
             border_radius=10,
-            margin=ft.margin.only(bottom=6),
+            margin=ft.Margin.only(bottom=6),
         )
 
     def criar_painel_excecoes_visiveis(excecoes, termo_filtro=""):
@@ -675,20 +687,17 @@ def main(page: ft.Page):
                 ], spacing=6),
                 ft.Column(linhas_ui, spacing=4),
             ], spacing=6),
-            padding=ft.padding.symmetric(horizontal=12, vertical=10),
+            padding=ft.Padding.symmetric(horizontal=12, vertical=10),
             bgcolor=COR_AVISO_BG,
-            border=ft.border.all(1, "#5d4323"),
+            border=ft.Border.all(1, "#5d4323"),
             border_radius=8,
-            margin=ft.margin.only(top=8),
+            margin=ft.Margin.only(top=8),
         )
 
     # --- ATUALIZAÇÃO DE TELA (IBS/CBS) ---
 
     def mostrar_aviso(mensagem, cor=COR_LILAS_ESCURO):
-        snack = ft.SnackBar(ft.Text(mensagem, color="white"), bgcolor=cor)
-        page.overlay.append(snack)
-        snack.open = True
-        page.update()
+        page.show_dialog(ft.SnackBar(content=ft.Text(mensagem, color="white"), bgcolor=cor))
 
     def salvar_db():
         if MODO_SERVIDOR:
@@ -702,10 +711,8 @@ def main(page: ft.Page):
     # --- ARQUIVOS NA WEB (upload / download pelo navegador) ---
 
     file_picker = ft.FilePicker()
-    if hasattr(page, "services"):
-        page.services.append(file_picker)   # Flet 1.0+
-    else:
-        page.overlay.append(file_picker)    # Flet 0.2x
+    if file_picker not in page.services:
+        page.services.append(file_picker)
 
     async def _resolver(valor):
         return await valor if inspect.isawaitable(valor) else valor
@@ -808,7 +815,7 @@ def main(page: ft.Page):
                 estado_expansao['csts'].clear()
                 estado_expansao['classificacoes'].clear()
                 salvar_db()
-                await asyncio.to_thread(atualizar_busca, txt_busca.value)
+                atualizar_busca(txt_busca.value)
                 mostrar_aviso(f"Backup restaurado: {len(novos)} CST(s).", "#2e7d32")
             else:
                 novos = await asyncio.to_thread(processar_html, destino)
@@ -817,7 +824,7 @@ def main(page: ft.Page):
                     return
                 qtd = mesclar_dados(dados_globais, novos)
                 salvar_db()
-                await asyncio.to_thread(atualizar_busca, txt_busca.value)
+                atualizar_busca(txt_busca.value)
                 mostrar_aviso(f"Importação concluída: {len(novos)} CST(s) lidos, {qtd} novo(s) item(ns).", "#2e7d32")
         except Exception:
             traceback.print_exc()
@@ -879,9 +886,9 @@ def main(page: ft.Page):
                     ], spacing=10),
                     padding=14,
                     bgcolor="#16261c",
-                    border=ft.border.all(1, "#66bb6a"),
+                    border=ft.Border.all(1, "#66bb6a"),
                     border_radius=10,
-                    margin=ft.margin.only(bottom=6),
+                    margin=ft.Margin.only(bottom=6),
                 )
             )
         elif dest_sel == "Órgão Público":
@@ -911,9 +918,9 @@ def main(page: ft.Page):
                     ], spacing=10),
                     padding=14,
                     bgcolor=COR_ALERTA_BG,
-                    border=ft.border.all(1, COR_LILAS),
+                    border=ft.Border.all(1, COR_LILAS),
                     border_radius=10,
-                    margin=ft.margin.only(bottom=6),
+                    margin=ft.Margin.only(bottom=6),
                 )
             )
 
@@ -951,9 +958,9 @@ def main(page: ft.Page):
                     ], spacing=12),
                     padding=14,
                     bgcolor=COR_AVISO_BG,
-                    border=ft.border.all(1, COR_AVISO_BORDA),
+                    border=ft.Border.all(1, COR_AVISO_BORDA),
                     border_radius=10,
-                    margin=ft.margin.only(bottom=6)
+                    margin=ft.Margin.only(bottom=6)
                 )
             )
 
@@ -965,7 +972,7 @@ def main(page: ft.Page):
                 ft.Container(
                     content=ft.Text("Nenhum resultado encontrado para a busca / filtros selecionados.", color=COR_TEXTO_SEC, size=14),
                     padding=20,
-                    alignment=ft.alignment.center,
+                    alignment=ft.Alignment.CENTER,
                 )
             )
         else:
@@ -1057,7 +1064,7 @@ def main(page: ft.Page):
                         resultados = [cst_integral]
                     modo_tributacao_integral[0] = True
                     if len(termo_normalizado) == 8:
-                        descricao_ncm_api[0] = consultar_ncm_brasilapi(termo_normalizado)
+                        descricao_ncm_api[0] = consultar_ncm_brasilapi(termo_normalizado, somente_cache=True)
                     else:
                         descricao_ncm_api[0] = None
 
@@ -1070,16 +1077,23 @@ def main(page: ft.Page):
 
     # --- EVENTOS DE BUSCA E FILTROS ---
 
-    def filtrar_on_change(e):
-        nonlocal search_timer
-        termo = txt_busca.value
-        if search_timer:
-            search_timer.cancel()
-        search_timer = threading.Timer(0.45, lambda: atualizar_busca(termo))
-        search_timer.start()
+    async def buscar_com_api(termo):
+        """Aquece o cache da BrasilAPI fora do loop (rede) e só então atualiza a tela."""
+        n = normalizar_ncm(str(termo).lower().strip())
+        if n.isdigit() and len(n) == 8:
+            await asyncio.to_thread(consultar_ncm_brasilapi, n)
+        atualizar_busca(termo)
 
-    def ao_mudar_filtro(e):
-        atualizar_busca(txt_busca.value)
+    async def filtrar_on_change(e):
+        busca_versao[0] += 1
+        minha = busca_versao[0]
+        await asyncio.sleep(0.45)          # debounce: só busca quando parar de digitar
+        if minha != busca_versao[0]:
+            return
+        await buscar_com_api(txt_busca.value)
+
+    async def ao_mudar_filtro(e):
+        await buscar_com_api(txt_busca.value)
 
     def limpar_filtros(e):
         txt_busca.value = ""
@@ -1091,13 +1105,10 @@ def main(page: ft.Page):
     # --- INTERFACE E COMPONENTES ---
 
     def abrir_dialogo(dialog):
-        page.overlay.append(dialog)
-        dialog.open = True
-        page.update()
+        page.show_dialog(dialog)
 
     def fechar_dialogo(dialog):
-        dialog.open = False
-        page.update()
+        page.pop_dialog()
 
     def abrir_editor(titulo, campos_vals, on_save):
         if not EDITAVEL:
@@ -1174,7 +1185,7 @@ def main(page: ft.Page):
             columns=[ft.DataColumn(ft.Text(c, weight="bold", color=COR_LILAS, size=12)) for c in colunas] + (
                 [ft.DataColumn(ft.Text("", size=12))] if EDITAVEL else []),
             rows=rows,
-            border=ft.border.all(1, COR_BORDA),
+            border=ft.Border.all(1, COR_BORDA),
             border_radius=8,
             heading_row_color=COR_SUPERFICIE,
             heading_row_height=36,
@@ -1199,7 +1210,7 @@ def main(page: ft.Page):
         if EDITAVEL:
             controles.append(ft.Row([
                 ft.TextButton("+ Adicionar", icon=ft.Icons.ADD, on_click=add,
-                              style=ft.ButtonStyle(color={"": COR_LILAS_SUAVE}))
+                              style=ft.ButtonStyle(color=COR_LILAS_SUAVE))
             ], alignment="end"))
         controles.append(ft.Column([criar_tabela_crud(chave, cols, lst, termo_filtro)], scroll=ft.ScrollMode.AUTO))
 
@@ -1223,7 +1234,7 @@ def main(page: ft.Page):
         aba_ativa = [tab_idx if 0 <= tab_idx < len(abas) else 0]
         conteudo_aba = ft.Container(
             content=criar_conteudo_aba(abas[aba_ativa[0]][2], abas[aba_ativa[0]][1], d, termo_filtro),
-            padding=ft.padding.only(top=6),
+            padding=ft.Padding.only(top=6),
         )
         botoes_abas = []
 
@@ -1232,15 +1243,15 @@ def main(page: ft.Page):
             conteudo_aba.content = criar_conteudo_aba(abas[idx][2], abas[idx][1], d, termo_filtro)
             for i, b in enumerate(botoes_abas):
                 b.bgcolor = COR_LILAS_ESCURO if i == idx else COR_SUPERFICIE
-                b.border = ft.border.all(1, COR_LILAS if i == idx else COR_BORDA)
+                b.border = ft.Border.all(1, COR_LILAS if i == idx else COR_BORDA)
             page.update()
 
         for i, (n, c, k) in enumerate(abas):
             btn_aba = ft.Container(
                 content=ft.Text(f"{n} ({len(d.get(k, []))})", size=11, weight="bold", color=COR_TEXTO),
-                padding=ft.padding.symmetric(horizontal=12, vertical=6),
+                padding=ft.Padding.symmetric(horizontal=12, vertical=6),
                 bgcolor=COR_LILAS_ESCURO if i == aba_ativa[0] else COR_SUPERFICIE,
-                border=ft.border.all(1, COR_LILAS if i == aba_ativa[0] else COR_BORDA),
+                border=ft.Border.all(1, COR_LILAS if i == aba_ativa[0] else COR_BORDA),
                 border_radius=16,
                 ink=True,
                 on_click=lambda e, idx=i: selecionar_aba(idx),
@@ -1280,7 +1291,7 @@ def main(page: ft.Page):
         deve_expandir = expandir or (cls_codigo in estado_expansao['classificacoes'])
 
         def on_change_expansao(e):
-            if e.control.data:
+            if _expandido(e):
                 estado_expansao['classificacoes'].add(cls_codigo)
             else:
                 estado_expansao['classificacoes'].discard(cls_codigo)
@@ -1289,7 +1300,7 @@ def main(page: ft.Page):
             ft.Container(
                 content=ft.Text(cls["codigo"], weight="bold", color=COR_LILAS, size=12),
                 bgcolor="#28223d",
-                padding=ft.padding.symmetric(horizontal=8, vertical=3),
+                padding=ft.Padding.symmetric(horizontal=8, vertical=3),
                 border_radius=6,
             ),
             ft.Text(cls.get("descricao", ""), size=13, color=COR_TEXTO, no_wrap=True, overflow="ellipsis", expand=True),
@@ -1317,7 +1328,7 @@ def main(page: ft.Page):
                     padding=12,
                     bgcolor=COR_FUNDO,
                     border_radius=8,
-                    margin=ft.margin.only(left=8, right=8, bottom=8),
+                    margin=ft.Margin.only(left=8, right=8, bottom=8),
                 )
             ],
             bgcolor=COR_CARD,
@@ -1327,10 +1338,9 @@ def main(page: ft.Page):
             collapsed_icon_color=COR_TEXTO_SEC,
             shape=ft.RoundedRectangleBorder(radius=8),
             collapsed_shape=ft.RoundedRectangleBorder(radius=8),
-            initially_expanded=deve_expandir,
+            expanded=deve_expandir,
             on_change=on_change_expansao
         )
-        tile.data = deve_expandir
         return tile
 
     def criar_pai(cst):
@@ -1401,7 +1411,7 @@ def main(page: ft.Page):
         deve_expandir = match_pai or algum_expandido or eh_fallback_integral or (cst_codigo in estado_expansao['csts'])
 
         def on_change_expansao_cst(e):
-            if e.control.data:
+            if _expandido(e):
                 estado_expansao['csts'].add(cst_codigo)
             else:
                 estado_expansao['csts'].discard(cst_codigo)
@@ -1427,7 +1437,7 @@ def main(page: ft.Page):
             controls=[
                 ft.Container(
                     ft.Column(children, spacing=6),
-                    padding=ft.padding.only(left=14, right=10, bottom=10, top=4),
+                    padding=ft.Padding.only(left=14, right=10, bottom=10, top=4),
                     bgcolor=COR_SUPERFICIE,
                 )
             ],
@@ -1436,13 +1446,12 @@ def main(page: ft.Page):
             text_color=COR_TEXTO,
             icon_color=COR_LILAS,
             collapsed_icon_color=COR_TEXTO_SEC,
-            initially_expanded=deve_expandir,
+            expanded=deve_expandir,
             on_change=on_change_expansao_cst
         )
-        tile.data = deve_expandir
         return ft.Container(
             content=tile,
-            border=ft.border.all(1, COR_BORDA),
+            border=ft.Border.all(1, COR_BORDA),
             border_radius=12,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         )
@@ -1455,7 +1464,7 @@ def main(page: ft.Page):
         expand=True,
         height=42,
         text_size=14,
-        content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+        content_padding=ft.Padding.symmetric(horizontal=16, vertical=8),
         border_radius=24,
         bgcolor=COR_FUNDO,
         border_color=COR_BORDA,
@@ -1468,7 +1477,7 @@ def main(page: ft.Page):
     dd_ano = ft.Dropdown(
         label="Ano / Vigência",
         value="2027",
-        options=[ft.dropdown.Option(a) for a in ALIQUOTAS_POR_ANO.keys()],
+        options=[ft.DropdownOption(key=a, text=a) for a in ALIQUOTAS_POR_ANO.keys()],
         width=135,
         text_size=13,
         bgcolor=COR_FUNDO,
@@ -1476,14 +1485,14 @@ def main(page: ft.Page):
         focused_border_color=COR_LILAS,
         color=COR_TEXTO,
         border_radius=10,
-        content_padding=ft.padding.symmetric(horizontal=12, vertical=6),
-        on_change=ao_mudar_filtro,
+        content_padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+        on_select=ao_mudar_filtro,
     )
 
     dd_operacao = ft.Dropdown(
         label="Tipo de Operação",
         value="Todas",
-        options=[ft.dropdown.Option(op) for op in FILTRO_OPERACOES.keys()],
+        options=[ft.DropdownOption(key=op, text=op) for op in FILTRO_OPERACOES.keys()],
         width=210,
         text_size=13,
         bgcolor=COR_FUNDO,
@@ -1491,14 +1500,14 @@ def main(page: ft.Page):
         focused_border_color=COR_LILAS,
         color=COR_TEXTO,
         border_radius=10,
-        content_padding=ft.padding.symmetric(horizontal=12, vertical=6),
-        on_change=ao_mudar_filtro,
+        content_padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+        on_select=ao_mudar_filtro,
     )
 
     dd_destinatario = ft.Dropdown(
         label="Destinatário",
         value="Todos",
-        options=[ft.dropdown.Option(d) for d in FILTRO_DESTINATARIOS.keys()],
+        options=[ft.DropdownOption(key=d, text=d) for d in FILTRO_DESTINATARIOS.keys()],
         width=250,
         text_size=13,
         bgcolor=COR_FUNDO,
@@ -1506,15 +1515,15 @@ def main(page: ft.Page):
         focused_border_color=COR_LILAS,
         color=COR_TEXTO,
         border_radius=10,
-        content_padding=ft.padding.symmetric(horizontal=12, vertical=6),
-        on_change=ao_mudar_filtro,
+        content_padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+        on_select=ao_mudar_filtro,
     )
 
     btn_limpar = ft.TextButton(
         "Limpar filtros",
         icon=ft.Icons.FILTER_ALT_OFF_OUTLINED,
         on_click=limpar_filtros,
-        style=ft.ButtonStyle(color={"": COR_LILAS_SUAVE}),
+        style=ft.ButtonStyle(color=COR_LILAS_SUAVE),
     )
 
     # --- ABA ICMS (CST / CSOSN) ---
@@ -1525,7 +1534,7 @@ def main(page: ft.Page):
         expand=True,
         height=42,
         text_size=14,
-        content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+        content_padding=ft.Padding.symmetric(horizontal=16, vertical=8),
         border_radius=24,
         bgcolor=COR_FUNDO,
         border_color=COR_BORDA,
@@ -1540,9 +1549,9 @@ def main(page: ft.Page):
         label="Regime ICMS",
         value="Todos",
         options=[
-            ft.dropdown.Option("Todos"),
-            ft.dropdown.Option("CST (Normal)"),
-            ft.dropdown.Option("CSOSN (Simples)"),
+            ft.DropdownOption(key="Todos", text="Todos"),
+            ft.DropdownOption(key="CST (Normal)", text="CST (Normal)"),
+            ft.DropdownOption(key="CSOSN (Simples)", text="CSOSN (Simples)"),
         ],
         width=180,
         text_size=13,
@@ -1551,8 +1560,8 @@ def main(page: ft.Page):
         focused_border_color=COR_LILAS,
         color=COR_TEXTO,
         border_radius=10,
-        content_padding=ft.padding.symmetric(horizontal=12, vertical=6),
-        on_change=lambda e: atualizar_busca_icms(),
+        content_padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+        on_select=lambda e: atualizar_busca_icms(),
     )
 
     def atualizar_busca_icms():
@@ -1574,11 +1583,11 @@ def main(page: ft.Page):
                         ft.Container(
                             content=ft.Text(item["codigo"], size=14, weight="bold", color=COR_LILAS if not eh_simples else "#a5d6a7"),
                             bgcolor="#28223d" if not eh_simples else "#1b2e22",
-                            border=ft.border.all(1, COR_LILAS if not eh_simples else "#66bb6a"),
-                            padding=ft.padding.symmetric(horizontal=12, vertical=6),
+                            border=ft.Border.all(1, COR_LILAS if not eh_simples else "#66bb6a"),
+                            padding=ft.Padding.symmetric(horizontal=12, vertical=6),
                             border_radius=8,
                             width=64,
-                            alignment=ft.alignment.center,
+                            alignment=ft.Alignment.CENTER,
                         ),
                         ft.Column([
                             ft.Row([
@@ -1586,7 +1595,7 @@ def main(page: ft.Page):
                                 ft.Container(
                                     content=ft.Text(item["regime"], size=10, weight="bold", color=COR_TEXTO_SEC),
                                     bgcolor=COR_FUNDO,
-                                    padding=ft.padding.symmetric(horizontal=6, vertical=2),
+                                    padding=ft.Padding.symmetric(horizontal=6, vertical=2),
                                     border_radius=4,
                                 ),
                             ], spacing=8),
@@ -1595,7 +1604,7 @@ def main(page: ft.Page):
                     ], spacing=12, vertical_alignment="center"),
                     padding=14,
                     bgcolor=COR_SUPERFICIE,
-                    border=ft.border.all(1, COR_BORDA),
+                    border=ft.Border.all(1, COR_BORDA),
                     border_radius=10,
                 )
             )
@@ -1605,7 +1614,7 @@ def main(page: ft.Page):
                 ft.Container(
                     content=ft.Text("Nenhuma situação tributária do ICMS encontrada.", color=COR_TEXTO_SEC, size=14),
                     padding=20,
-                    alignment=ft.alignment.center,
+                    alignment=ft.Alignment.CENTER,
                 )
             )
 
@@ -1629,7 +1638,7 @@ def main(page: ft.Page):
             "Limpar busca ICMS",
             icon=ft.Icons.FILTER_ALT_OFF_OUTLINED,
             on_click=lambda e: (setattr(txt_busca_icms, "value", ""), setattr(dd_regime_icms, "value", "Todos"), atualizar_busca_icms()),
-            style=ft.ButtonStyle(color={"": COR_LILAS_SUAVE}),
+            style=ft.ButtonStyle(color=COR_LILAS_SUAVE),
         ),
         ft.Container(expand=True),
         ft.Text("Referência: CST (Regime Normal) e CSOSN (Simples Nacional)", size=11, color=COR_LILAS_SUAVE, italic=True),
@@ -1649,9 +1658,9 @@ def main(page: ft.Page):
         lista_icms.visible = not eh_ibs
 
         btn_tab_ibs.bgcolor = COR_LILAS_ESCURO if eh_ibs else COR_CARD
-        btn_tab_ibs.border = ft.border.all(1, COR_LILAS if eh_ibs else COR_BORDA)
+        btn_tab_ibs.border = ft.Border.all(1, COR_LILAS if eh_ibs else COR_BORDA)
         btn_tab_icms.bgcolor = COR_LILAS_ESCURO if not eh_ibs else COR_CARD
-        btn_tab_icms.border = ft.border.all(1, COR_LILAS if not eh_ibs else COR_BORDA)
+        btn_tab_icms.border = ft.Border.all(1, COR_LILAS if not eh_ibs else COR_BORDA)
 
         if not eh_ibs:
             atualizar_busca_icms()
@@ -1659,18 +1668,18 @@ def main(page: ft.Page):
 
     btn_tab_ibs = ft.Container(
         content=ft.Text("IBS / CBS (LC 214/2025)", size=12, weight="bold", color=COR_TEXTO),
-        padding=ft.padding.symmetric(horizontal=14, vertical=6),
+        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
         bgcolor=COR_LILAS_ESCURO,
-        border=ft.border.all(1, COR_LILAS),
+        border=ft.Border.all(1, COR_LILAS),
         border_radius=16,
         ink=True,
         on_click=lambda e: trocar_aba_principal("ibs"),
     )
     btn_tab_icms = ft.Container(
         content=ft.Text("ICMS (CST / CSOSN)", size=12, weight="bold", color=COR_TEXTO),
-        padding=ft.padding.symmetric(horizontal=14, vertical=6),
+        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
         bgcolor=COR_CARD,
-        border=ft.border.all(1, COR_BORDA),
+        border=ft.Border.all(1, COR_BORDA),
         border_radius=16,
         ink=True,
         on_click=lambda e: trocar_aba_principal("icms"),
@@ -1701,7 +1710,7 @@ def main(page: ft.Page):
 
         opcoes_cst = ft.Dropdown(
             label="Selecione o CST",
-            options=[ft.dropdown.Option(cst["codigo"], cst.get("descricao", "")[:50]) for cst in dados_globais],
+            options=[ft.DropdownOption(key=cst["codigo"], text=f'{cst["codigo"]} - {cst.get("descricao", "")[:50]}') for cst in dados_globais],
             width=450,
             border_color=COR_BORDA,
         )
@@ -1809,9 +1818,9 @@ def main(page: ft.Page):
                     *linhas,
                 ], spacing=4),
             ], spacing=14, vertical_alignment="center"),
-            padding=ft.padding.symmetric(horizontal=14, vertical=10),
+            padding=ft.Padding.symmetric(horizontal=14, vertical=10),
             bgcolor=COR_SUPERFICIE,
-            border=ft.border.all(1, COR_BORDA),
+            border=ft.Border.all(1, COR_BORDA),
             border_radius=12,
         )
 
@@ -1829,7 +1838,7 @@ def main(page: ft.Page):
                 aviso_sessao,
             ], spacing=2, horizontal_alignment="end"),
         ], vertical_alignment="center", wrap=True),
-        margin=ft.margin.only(top=8),
+        margin=ft.Margin.only(top=8),
     )
 
     page.add(
@@ -1852,11 +1861,11 @@ def main(page: ft.Page):
                 painel_filtros_ibs,
                 painel_filtros_icms,
             ], spacing=10),
-            padding=ft.padding.symmetric(horizontal=18, vertical=12),
+            padding=ft.Padding.symmetric(horizontal=18, vertical=12),
             bgcolor=COR_SUPERFICIE,
-            border=ft.border.all(1, COR_BORDA),
+            border=ft.Border.all(1, COR_BORDA),
             border_radius=14,
-            margin=ft.margin.only(bottom=8),
+            margin=ft.Margin.only(bottom=8),
         ),
         lista_csts,
         lista_icms,
