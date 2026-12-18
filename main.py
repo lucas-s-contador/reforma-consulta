@@ -2,6 +2,7 @@ import flet as ft
 from bs4 import BeautifulSoup
 import os
 import io
+import base64
 import json
 import re
 import time
@@ -80,8 +81,30 @@ CARIMBO = {
     "email": "Lucassouza2803@outlook.com",
     "telefone": "(75) 99814-0357",
     "whatsapp": "5575998140357",   # só dígitos, com DDI+DDD (link wa.me)
-    "logo": "icone.png",           # arquivo dentro de assets/
+    "logo": "icone.png",           # arquivo dentro de assets/ (usado no Excel e como favicon)
+    "logo_web": "logo-128.png",    # versão leve embutida na página (base64)
 }
+
+
+def _carregar_logo_b64():
+    try:
+        with open(os.path.join(ASSETS_DIR, CARIMBO["logo_web"]), "rb") as fh:
+            return base64.b64encode(fh.read()).decode("ascii")
+    except Exception:
+        traceback.print_exc()
+        return ""
+
+
+LOGO_B64 = _carregar_logo_b64()
+
+
+def criar_logo(tamanho):
+    """Logo circular. Embutido em base64 (não depende de /assets); cai para o arquivo se preciso."""
+    try:
+        img = ft.Image(src_base64=LOGO_B64, width=tamanho, height=tamanho)
+    except TypeError:
+        img = ft.Image(src=CARIMBO["logo"], width=tamanho, height=tamanho)
+    return ft.Container(content=img, width=tamanho, height=tamanho, border_radius=tamanho / 2)
 
 # Paleta Minimalista Lilás
 COR_FUNDO = "#0f0f17"
@@ -1071,9 +1094,13 @@ def main(page: ft.Page):
             dados_view[:] = resultados
             atualizar_interface()
 
-        except Exception:
+        except Exception as erro:
             print("ERRO CRÍTICO NA BUSCA:")
             traceback.print_exc()
+            lista_csts.controls = [ft.Container(
+                content=ft.Text(f"Erro ao montar a lista: {type(erro).__name__}: {erro}", color="#ef9a9a", size=13, selectable=True),
+                padding=16, bgcolor=COR_ALERTA_BG, border=ft.Border.all(1, "#ef5350"), border_radius=10)]
+            page.update()
 
     # --- EVENTOS DE BUSCA E FILTROS ---
 
@@ -1808,11 +1835,7 @@ def main(page: ft.Page):
                                         f"https://wa.me/{wa}" if wa else None))
         return ft.Container(
             content=ft.Row([
-                ft.Container(
-                    content=ft.Image(src=CARIMBO["logo"], width=64, height=64),
-                    width=64, height=64, border_radius=32,
-                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                ),
+                criar_logo(64),
                 ft.Column([
                     ft.Text("Suporte / Contato", size=13, weight="bold", color=COR_LILAS),
                     *linhas,
@@ -1832,12 +1855,11 @@ def main(page: ft.Page):
     rodape = ft.Container(
         content=ft.Row([
             criar_carimbo(),
-            ft.Container(expand=True),
             ft.Column([
                 ft.Text(f"{CARIMBO['nome']} · {CARIMBO['area']}", size=12, weight="bold", color=COR_LILAS_SUAVE),
                 aviso_sessao,
-            ], spacing=2, horizontal_alignment="end"),
-        ], vertical_alignment="center", wrap=True),
+            ], spacing=2, horizontal_alignment=ft.CrossAxisAlignment.END),
+        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         margin=ft.Margin.only(top=8),
     )
 
@@ -1846,11 +1868,7 @@ def main(page: ft.Page):
             content=ft.Column([
                 ft.Row([
                     ft.Row([
-                        ft.Container(
-                            content=ft.Image(src=CARIMBO["logo"], width=36, height=36),
-                            width=36, height=36, border_radius=18,
-                            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                        ),
+                        criar_logo(36),
                         ft.Text("Lucas Souza", size=19, weight="bold", color=COR_TEXTO),
                     ], spacing=8),
                     ft.Row([btn_tab_ibs, btn_tab_icms], spacing=6),
