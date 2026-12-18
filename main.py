@@ -38,6 +38,52 @@ EDITAVEL = False
 MODO_SERVIDOR = False   # só tem efeito com EDITAVEL = True: True grava no db_lucas_souza.json do servidor
 _LOCK_DB = threading.Lock()
 
+# --- ALERTAS DE DESTINAÇÃO (benefícios que dependem do uso do produto) ---
+# chave = código da classificação; aparece ao buscar itens dessa classificação e dentro dela.
+ALERTAS_DESTINACAO = {
+    "200038": {
+        "titulo": "Atenção: a redução de 60% só vale para uso como insumo agropecuário/aquícola",
+        "anexo": "Anexo IX da LC 214/2025 — insumos agropecuários e aquícolas (classificação 200038).",
+        "texto": (
+            "A redução de 60% (CBS e IBS) aplica-se somente ao fornecimento destinado a uso como insumo "
+            "agropecuário ou aquícola, conforme a descrição do item no Anexo IX. "
+            "Destinação diversa pode ter outra tributação — por exemplo, inseticidas de uso doméstico "
+            "não são insumo agropecuário e podem ser tributados pela alíquota padrão. "
+            "Confirme a destinação e o enquadramento antes de emitir o documento."
+        ),
+        "curto": "Redução de 60% só para destinação como insumo agropecuário/aquícola; destinação diversa "
+                 "(ex.: inseticidas domésticos) pode ter outra tributação.",
+    },
+}
+
+
+def _norm_ncm(texto):
+    return str(texto).replace(".", "").replace(" ", "").replace("-", "").strip()
+
+
+def cobertura_ncm(cls, termo_norm, min_digitos=2):
+    """NCM cadastrado costuma ser um prefixo (capítulo/posição/subposição) que cobre vários NCMs de 8 dígitos.
+    Retorna (maior_prefixo_em_digitos, linhas_que_cobrem); (0, []) se não cobre.
+    Respeita as exceções cadastradas (NCM buscado dentro de uma exceção não é coberto)."""
+    if not termo_norm or not termo_norm.isdigit() or len(termo_norm) < 4:
+        return 0, []
+    d = cls.get("detalhes", {})
+    excecoes = [(_norm_ncm(r[0]), _norm_ncm(r[1])) for r in d.get("excecoes", []) if len(r) > 1]
+    melhor, linhas = 0, []
+    for linha in d.get("ncms", []):
+        if not linha:
+            continue
+        cod = _norm_ncm(linha[0])
+        if len(cod) < min_digitos or not cod.isdigit() or not termo_norm.startswith(cod):
+            continue
+        if any(exc and termo_norm.startswith(exc) and (cod.startswith(apl) or apl.startswith(cod))
+               for apl, exc in excecoes):
+            continue
+        linhas.append(linha)
+        melhor = max(melhor, len(cod))
+    return melhor, linhas
+
+
 # --- MANUAL DE USO (aparece no botão "?" do cabeçalho) ---
 MANUAL_USO = [
     ("Para que serve", [
@@ -48,6 +94,7 @@ MANUAL_USO = [
         "Digite na caixa de busca um NCM (com ou sem pontos, a partir de 4 dígitos), um código de CST/classificação ou uma palavra da descrição.",
         "A busca roda sozinha, logo após você parar de digitar.",
         "NCM com regra específica: aparecem só os enquadramentos em que ele consta. Se houver mais de um, um quadro roxo resume cada enquadramento com a redução e as alíquotas.",
+        "A lei muitas vezes lista o NCM só pelo capítulo, posição ou subposição (ex.: 3808). Nesse caso, a busca por um NCM de 8 dígitos (ex.: 3808.91.99) encontra a classificação que o contém, respeitando as exceções cadastradas.",
         "NCM completo (8 dígitos) sem regra específica: o sistema mostra Tributação integral (CST 000 / 000001) e consulta a descrição oficial do produto na BrasilAPI (precisa de internet).",
     ]),
     ("2. Filtros (aba IBS / CBS)", [
@@ -60,6 +107,7 @@ MANUAL_USO = [
         "Cada pasta é um CST. Clique para abrir e ver as classificações; clique numa classificação para ver as abas NCM, Exceção, Redução aplicada e Base legal (o número é a quantidade de registros).",
         "A etiqueta de cada classificação mostra CBS, IBS Est., IBS Mun. e Total. Verde = 0,00% (não incidência/isento); lilás = com redução; amarelo = alíquota integral.",
         "O quadro laranja \"Exceção cadastrada\" lista NCMs que fogem da regra daquela classificação. Confira antes de usar o enquadramento.",
+        "Quadro amarelo \"Atenção\": avisa quando o benefício depende da destinação do produto. Ex.: Anexo IX (insumos agropecuários, classificação 200038) — a redução de 60% só vale para uso como insumo agropecuário/aquícola; destinação diversa (ex.: inseticidas domésticos) pode ter outra tributação.",
         "São exibidos até 80 itens por vez; refine a busca para ver os demais.",
     ]),
     ("4. Aba ICMS (CST / CSOSN)", [
@@ -551,6 +599,9 @@ def main(page: ft.Page):
             codigo_norm = normalizar_ncm(linha[0])
             if termo_normalizado and (codigo_norm == termo_normalizado or termo_normalizado in codigo_norm):
                 return True
+            if (chave == 'ncms' and termo_normalizado.isdigit() and len(termo_normalizado) >= 4
+                    and len(codigo_norm) >= 2 and codigo_norm.isdigit() and termo_normalizado.startswith(codigo_norm)):
+                return True
         return any(termo_lower in str(col).lower() for col in linha)
 
     def analisar_match(cls, termo, termo_normalizado=None):
@@ -581,6 +632,11 @@ def main(page: ft.Page):
                 if any(termo in str(col).lower() for col in linha):
                     return True, idx, False
 
+        if eh_busca_ncm:
+            tam, _ = cobertura_ncm(cls, termo_normalizado)
+            if tam:
+                return True, 0, False
+
         if not eh_busca_ncm:
             if (termo in str(cls.get("codigo", "")).lower() or
                     termo in str(cls.get("descricao", "")).lower() or
@@ -610,6 +666,61 @@ def main(page: ft.Page):
             border=ft.Border.all(1, "#66bb6a" if eh_zero else (COR_LILAS if red > 0 else "#ffb74d")),
             padding=ft.Padding.symmetric(horizontal=8, vertical=3),
             border_radius=6,
+        )
+
+    # --- ALERTA DE DESTINAÇÃO (ex.: Anexo IX — insumos agropecuários) ---
+
+    def criar_alerta_destinacao(cls, termo):
+        cfg = ALERTAS_DESTINACAO[str(cls.get("codigo", ""))]
+        termo_lower = termo.lower().strip()
+        termo_norm = normalizar_ncm(termo_lower)
+        _, linhas = cobertura_ncm(cls, termo_norm)
+        if not linhas:
+            linhas = [r for r in cls.get("detalhes", {}).get("ncms", [])
+                      if linha_combina_busca('ncms', r, termo_lower, termo_norm)]
+        itens, vistos = [], set()
+        for r in linhas:
+            desc = str(r[1]).strip() if len(r) > 1 else ""
+            desc = re.sub(r"^[IVX]+\s*-\s*", "", desc)
+            if desc and desc not in vistos:
+                vistos.add(desc)
+                itens.append((str(r[0]), desc if len(desc) <= 280 else desc[:277] + "..."))
+            if len(itens) >= 3:
+                break
+
+        corpo = [
+            ft.Text(cfg["anexo"], size=12, color="#ffe082", weight="bold"),
+            ft.Text(cfg["texto"], size=12, color="#ffe0b2"),
+        ]
+        for ncm, desc in itens:
+            corpo.append(ft.Text(f"Item do anexo — NCM {ncm}: {desc}", size=11, italic=True, color=COR_TEXTO_SEC, selectable=True))
+
+        return ft.Container(
+            content=ft.Row([
+                ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, color="#ffb74d", size=24),
+                ft.Column([ft.Text(cfg["titulo"], weight="bold", size=14, color="#ffd54f"), *corpo],
+                          spacing=3, expand=True),
+            ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
+            padding=14,
+            bgcolor=COR_AVISO_BG,
+            border=ft.Border.all(1, COR_AVISO_BORDA),
+            border_radius=10,
+            margin=ft.Margin.only(bottom=6),
+        )
+
+    def criar_nota_destinacao(cls):
+        cfg = ALERTAS_DESTINACAO.get(str(cls.get("codigo", "")))
+        if not cfg:
+            return None
+        return ft.Container(
+            content=ft.Row([
+                ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=16, color="#ffb74d"),
+                ft.Text(cfg["curto"], size=11, color="#ffe0b2", expand=True),
+            ], spacing=8),
+            padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+            bgcolor=COR_AVISO_BG,
+            border=ft.Border.all(1, "#5d4323"),
+            border_radius=8,
         )
 
     # --- RESUMO PARA MÚLTIPLOS RESULTADOS ---
@@ -987,6 +1098,14 @@ def main(page: ft.Page):
                 )
             )
 
+        if termo.strip():
+            ja_alertado = set()
+            for _cst_cod, _cls in matches_multiplos:
+                cod_cls = str(_cls.get("codigo", ""))
+                if cod_cls in ALERTAS_DESTINACAO and cod_cls not in ja_alertado:
+                    ja_alertado.add(cod_cls)
+                    novos_controles.append(criar_alerta_destinacao(_cls, termo))
+
         if len(matches_multiplos) > 1:
             novos_controles.append(criar_card_multiplos_resultados(termo, matches_multiplos))
 
@@ -1344,11 +1463,14 @@ def main(page: ft.Page):
             ] if EDITAVEL else [])
         ], spacing=8)
 
+        nota_dest = criar_nota_destinacao(cls)
+
         tile = ft.ExpansionTile(
             title=header,
             controls=[
                 ft.Container(
                     content=ft.Column([
+                        *([nota_dest] if nota_dest else []),
                         ft.Row(botoes_abas, spacing=6, scroll=ft.ScrollMode.AUTO),
                         conteudo_aba,
                     ], spacing=6),
